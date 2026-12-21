@@ -11,12 +11,38 @@
   const normLogin = s => norm(s).toLowerCase().replace(/\s+/g, '');
   const hashPass = (login, pass) => window.sha256('grafika::' + normLogin(login) + '::' + pass);
 
-  const emptyProgress = () => ({ read: {}, tests: {}, trainers: {} });
+  // read — оқылған теория, slides — көрілген презентация, video — бейне (%),
+  // trainers — орындалған тренажерлар, tests — тест нәтижелері, unlocked — оқытушы ашқан бөлімдер
+  const emptyProgress = () => ({ read: {}, slides: {}, video: {}, trainers: {}, tests: {}, unlocked: {} });
+  const parseP = p => {
+    if (typeof p === 'string') { try { p = JSON.parse(p); } catch (e) { p = null; } }
+    return Object.assign(emptyProgress(), p || {});
+  };
+
+  // Екі құрылғыдағы прогресті біріктіру (ештеңе жоғалмайды)
+  function mergeProgress(a, b) {
+    a = parseP(a); b = parseP(b);
+    const r = emptyProgress();
+    ['read', 'slides'].forEach(k => r[k] = Object.assign({}, b[k], a[k]));
+    ['video', 'trainers'].forEach(k => {
+      r[k] = Object.assign({}, a[k]);
+      Object.keys(b[k]).forEach(x => r[k][x] = Math.max(r[k][x] || 0, b[k][x] || 0));
+    });
+    r.tests = Object.assign({}, a.tests);
+    Object.keys(b.tests).forEach(s => {
+      const x = a.tests[s], y = b.tests[s];
+      r.tests[s] = !x ? y : { best: Math.max(x.best, y.best), last: x.last, attempts: Math.max(x.attempts, y.attempts), passed: !!(x.passed || y.passed), date: x.date };
+    });
+    r.unlocked = b.unlocked || {}; // сервердікі шешуші
+    return r;
+  }
 
   // ---------- жергілікті режим ----------
   const local = {
     _users() { return JSON.parse(localStorage.getItem(LS_USERS) || '{}'); },
     _save(u) { localStorage.setItem(LS_USERS, JSON.stringify(u)); },
+    _key(d) { if (d.key !== CFG.LOCAL_TEACHER_KEY) throw new Error('Оқытушы кілті қате.'); },
+    _auth(d) { const u = this._users(), x = u[d.login]; if (!x || x.hash !== d.hash) throw new Error('Логин немесе құпия сөз қате.'); return [u, x]; },
     async register(d) {
       const u = this._users();
       if (u[d.login]) throw new Error('Бұл логин бос емес. Басқа логин таңдаңыз.');
@@ -25,19 +51,13 @@
       this._save(u);
       return { user: strip(u[d.login]) };
     },
-    async login(d) {
-      const u = this._users();
-      const x = u[d.login];
-      if (!x || x.hash !== d.hash) throw new Error('Логин немесе құпия сөз қате.');
-      x.lastSeen = new Date().toISOString(); this._save(u);
-      return { user: strip(x) };
-    },
+    async login(d) { const [u, x] = this._auth(d); x.lastSeen = new Date().toISOString(); this._save(u); return { user: strip(x) }; },
+    async me(d) { const [, x] = this._auth(d); return { user: strip(x) }; },
     async saveProgress(d) {
-      const u = this._users();
-      const x = u[d.login];
-      if (!x || x.hash !== d.hash) throw new Error('Сессия жарамсыз');
-      x.progress = d.progress; x.lastSeen = new Date().toISOString();
-      this._save(u); return { ok: true };
+      const [u, x] = this._auth(d);
+      const unlocked = parseP(x.progress).unlocked;
+      x.progress = Object.assign({}, d.progress, { unlocked }); x.lastSeen = new Date().toISOString();
+      this._save(u); return { ok: true, unlocked };
     },
     async saveResult(d) {
       const r = JSON.parse(localStorage.getItem(LS_RESULTS) || '[]');
@@ -46,20 +66,39 @@
       return this.saveProgress(d);
     },
     async stats(d) {
-      if (d.key !== CFG.LOCAL_TEACHER_KEY) throw new Error('Оқытушы кілті қате.');
-      const u = this._users();
-      return { users: Object.values(u).map(strip), results: JSON.parse(localStorage.getItem(LS_RESULTS) || '[]') };
+      this._key(d);
+      return { users: Object.values(this._users()).map(strip), results: JSON.parse(localStorage.getItem(LS_RESULTS) || '[]') };
     },
-    async deleteUser(d) {
-      if (d.key !== CFG.LOCAL_TEACHER_KEY) throw new Error('Оқытушы кілті қате.');
-      const u = this._users(); delete u[d.target]; this._save(u); return { ok: true };
+    async deleteUser(d) { this._key(d); const u = this._users(); delete u[d.target]; this._save(u); return { ok: true }; },
+    async updateUser(d) {
+      this._key(d); const u = this._users(), x = u[d.target]; if (!x) throw new Error('Студент табылмады');
+      ['surname', 'name'].forEach(k => { if (d[k]) x[k] = norm(d[k]); });
+      if (d.group) x.group = norm(d.group).toUpperCase();
+      this._save(u);
+      const r = JSON.parse(localStorage.getItem(LS_RESULTS) || '[]');
+      r.forEach(e => { if (e.login === d.target) { e.fullname = x.surname + ' ' + x.name; e.group = x.group; } });
+      localStorage.setItem(LS_RESULTS, JSON.stringify(r));
+      return { ok: true };
+    },
+    async renameGroup(d) {
+      this._key(d); const u = this._users(), to = norm(d.to).toUpperCase(); let n = 0;
+      Object.values(u).forEach(x => { if (x.group === d.from) { x.group = to; n++; } }); this._save(u);
+      const r = JSON.parse(localStorage.getItem(LS_RESULTS) || '[]');
+      r.forEach(e => { if (e.group === d.from) e.group = to; }); localStorage.setItem(LS_RESULTS, JSON.stringify(r));
+      return { ok: true, changed: n };
+    },
+    async setUnlock(d) {
+      this._key(d); const u = this._users(), x = u[d.target]; if (!x) throw new Error('Студент табылмады');
+      const p = parseP(x.progress);
+      if (d.open) p.unlocked[d.section] = new Date().toISOString(); else delete p.unlocked[d.section];
+      x.progress = p; this._save(u); return { ok: true, unlocked: p.unlocked };
     }
   };
   function strip(x) { const c = Object.assign({}, x); delete c.hash; return c; }
 
   // ---------- Google Apps Script режимі ----------
   const remote = {};
-  ['register', 'login', 'saveProgress', 'saveResult', 'stats', 'deleteUser'].forEach(action => {
+  ['register', 'login', 'me', 'saveProgress', 'saveResult', 'stats', 'deleteUser', 'updateUser', 'renameGroup', 'setUnlock'].forEach(action => {
     remote[action] = async (d) => {
       const res = await fetch(CFG.API_URL, {
         method: 'POST',
@@ -67,7 +106,7 @@
       });
       if (!res.ok) throw new Error('Сервер қатесі: ' + res.status);
       const j = await res.json();
-      if (j.error) throw new Error(j.error);
+      if (j.error) throw new Error(j.error === 'Белгісіз әрекет' ? 'Серверде Code.gs ескі нұсқасы тұр — Apps Script-ті жаңартыңыз (README).' : j.error);
       return j;
     };
   });
@@ -79,13 +118,13 @@
     mode: CFG.API_URL ? 'remote' : 'local',
     user: null,
     _hash: null,
-    normLogin, hashPass,
+    normLogin, hashPass, parseProgress: parseP, emptyProgress,
     loadSession() {
       try {
         const s = JSON.parse(localStorage.getItem(LS_SESSION) || 'null');
         if (s && s.user && s.hash) { this.user = s.user; this._hash = s.hash; }
       } catch (e) { }
-      if (this.user && !this.user.progress) this.user.progress = emptyProgress();
+      if (this.user) this.user.progress = parseP(this.user.progress);
       return this.user;
     },
     _persist() { localStorage.setItem(LS_SESSION, JSON.stringify({ user: this.user, hash: this._hash })); },
@@ -103,10 +142,25 @@
     },
     _setUser(user, hash) {
       this.user = user; this._hash = hash;
-      let p = user.progress;
-      if (typeof p === 'string') { try { p = JSON.parse(p); } catch (e) { p = null; } }
-      this.user.progress = Object.assign(emptyProgress(), p || {});
+      this.user.progress = parseP(user.progress);
       this._persist();
+    },
+    // Сервердегі соңғы күйді алу: оқытушы өзгерткен аты-жөні, тобы, ашқан бөлімдері
+    async refresh() {
+      if (!this.user) return false;
+      try {
+        const r = await backend.me({ login: this.user.login, hash: this._hash });
+        const merged = mergeProgress(this.user.progress, r.user.progress);
+        const changed = JSON.stringify(merged.unlocked) !== JSON.stringify(this.user.progress.unlocked)
+          || r.user.group !== this.user.group || r.user.surname !== this.user.surname || r.user.name !== this.user.name;
+        Object.assign(this.user, { surname: r.user.surname, name: r.user.name, group: r.user.group, progress: merged });
+        this._persist();
+        this.syncProgress();
+        return changed;
+      } catch (e) {
+        if (/қате|табылмады/.test(e.message)) { this.logout(); return true; }
+        console.warn('refresh', e); return false;
+      }
     },
     logout() { this.user = null; this._hash = null; localStorage.removeItem(LS_SESSION); },
     get progress() { return this.user ? this.user.progress : emptyProgress(); },
@@ -116,6 +170,7 @@
       this._persist();
       clearTimeout(this._syncTimer);
       const run = () => backend.saveProgress({ login: this.user.login, hash: this._hash, progress: this.user.progress, summary: this.summary() })
+        .then(r => { if (r && r.unlocked) { this.user.progress.unlocked = r.unlocked; this._persist(); } })
         .catch(e => console.warn('sync', e));
       if (immediate) return run();
       this._syncTimer = setTimeout(run, 1500);
@@ -128,18 +183,23 @@
     },
     summary() {
       const p = this.progress, C = window.COURSE;
-      const s = { level: 0, read: Object.keys(p.read).length, totalTopics: 0, tests: {} };
+      const s = { level: 0, read: Object.keys(p.read).length, slides: Object.keys(p.slides).length,
+        videos: Object.values(p.video).filter(v => v >= 90).length, totalTopics: 0, tests: {} };
       C.sections.forEach(sec => {
         s.totalTopics += sec.topics.length;
         const t = p.tests[sec.id];
         s.tests[sec.code] = t ? t.best : '';
         if (t && t.passed) s.level++;
       });
-      s.trainers = Object.values(p.trainers).reduce((a, b) => a + b, 0);
+      s.trainers = Object.keys(p.trainers).filter(k => p.trainers[k] > 0 && k !== 'glossary').length;
       return s;
     },
+    // оқытушы әрекеттері
     stats(key) { return backend.stats({ key }); },
-    deleteUser(key, target) { return backend.deleteUser({ key, target }); }
+    deleteUser(key, target) { return backend.deleteUser({ key, target }); },
+    updateUser(key, target, data) { return backend.updateUser(Object.assign({ key, target }, data)); },
+    renameGroup(key, from, to) { return backend.renameGroup({ key, from, to }); },
+    setUnlock(key, target, section, open) { return backend.setUnlock({ key, target, section, open }); }
   };
   window.API = API;
 })();

@@ -58,7 +58,7 @@
     return slides;
   }
 
-  function show(topic, section, onClose) {
+  function show(topic, section, onClose, onDone) {
     const slides = build(topic, section);
     let i = 0;
     const m = document.createElement('div');
@@ -73,6 +73,7 @@
       el.className = 'slide ' + (s.cls || '');
       el.innerHTML = s.html + `<div class="s-foot"><span>Графика және жобалау · ${esc(section.code)}</span><span>${i + 1} / ${slides.length}</span></div>`;
       num.textContent = `${i + 1} / ${slides.length}`;
+      if (i === slides.length - 1 && onDone) { onDone(); onDone = null; }
     };
     const go = d => { i = Math.max(0, Math.min(slides.length - 1, i + d)); render(); };
     const close = () => { document.removeEventListener('keydown', key); if (document.fullscreenElement) document.exitFullscreen(); m.remove(); onClose && onClose(); };

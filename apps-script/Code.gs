@@ -15,7 +15,7 @@ const SECTIONS = ['ОН 14.1', 'ОН 14.2', 'ОН 14.3', 'ОН 14.4', 'ОН 14.5
 const U_HEAD = ['Логин', 'Тегі', 'Аты', 'Тобы', 'Тіркелген', 'Соңғы кіру', 'Деңгей (0-5)']
   .concat(SECTIONS.map(s => s + ' (%)'))
   .concat(['Оқылған тақырып', 'Тренажер', 'Хэш', 'Прогресс (JSON)', 'Презентация', 'Видео', 'Оқытушы ашқан бөлімдер']);
-const R_HEAD = ['Уақыты', 'Логин', 'Аты-жөні', 'Тобы', 'Бөлім', 'Балл', 'Максимум', 'Пайыз', 'Нәтиже', 'Қате сұрақтар №'];
+const R_HEAD = ['Уақыты', 'Логин', 'Аты-жөні', 'Тобы', 'Бөлім', 'Балл', 'Максимум', 'Пайыз', 'Нәтиже', 'Қате сұрақтар №', 'Беттен шығу', 'Көшіру әрекеті', 'Уақыты (мин)', 'Прокторинг'];
 const COL = {}; U_HEAD.forEach((h, i) => COL[h] = i);
 
 /** Бір рет қолмен іске қосыңыз: парақтарды жасайды / тақырып жолын жаңартады */
@@ -34,7 +34,7 @@ function setup() {
 }
 
 function doGet() {
-  return json({ ok: true, service: 'Графика және жобалау API', version: 2 });
+  return json({ ok: true, service: 'Графика және жобалау API', version: 3 });
 }
 
 function doPost(e) {
@@ -42,7 +42,7 @@ function doPost(e) {
   lock.waitLock(20000);
   try {
     const d = JSON.parse(e.postData.contents);
-    const fn = { register, login, me, saveProgress, saveResult, stats, deleteUser, updateUser, renameGroup, setUnlock }[d.action];
+    const fn = { register, login, me, saveProgress, saveResult, stats, deleteUser, updateUser, renameGroup, setUnlock, setUnlockGroup }[d.action];
     if (!fn) return json({ error: 'Белгісіз әрекет' });
     return json(fn(d));
   } catch (err) {
@@ -59,8 +59,9 @@ function json(o) {
 function sheet(name) {
   let sh = SpreadsheetApp.getActive().getSheetByName(name);
   if (!sh) { setup(); sh = SpreadsheetApp.getActive().getSheetByName(name); }
-  if (name === SH_USERS && sh.getLastColumn() < U_HEAD.length) {
-    sh.getRange(1, 1, 1, U_HEAD.length).setValues([U_HEAD]).setFontWeight('bold').setBackground('#e0e7ff');
+  const head = name === SH_USERS ? U_HEAD : R_HEAD;
+  if (sh.getLastColumn() < head.length) {
+    sh.getRange(1, 1, 1, head.length).setValues([head]).setFontWeight('bold').setBackground('#e0e7ff');
   }
   return sh;
 }
@@ -165,7 +166,8 @@ function saveResult(d) {
   const u = auth(d);
   const r = d.result || {};
   sheet(SH_RESULTS).appendRow([new Date(), u.values[COL['Логин']], clean(r.fullname, 90), clean(r.group, 20), clean(r.section, 20),
-    Number(r.score) || 0, Number(r.max) || 0, Number(r.percent) || 0, r.passed ? 'өтті' : 'өтпеді', clean(r.wrong, 60)]);
+    Number(r.score) || 0, Number(r.max) || 0, Number(r.percent) || 0, r.passed ? 'өтті' : 'өтпеді', clean(r.wrong, 60),
+    Number(r.exits) || 0, Number(r.copies) || 0, Number(r.minutes) || 0, r.stopped ? 'тоқтатылды' : 'қалыпты']);
   writeProgress(u, d);
   return { ok: true };
 }
@@ -175,7 +177,8 @@ function stats(d) {
   const rs = sheet(SH_RESULTS);
   const users = allUsers().map(userObj);
   const results = rs.getLastRow() > 1 ? rs.getRange(2, 1, rs.getLastRow() - 1, R_HEAD.length).getValues().map(v => ({
-    time: v[0], login: v[1], fullname: v[2], group: v[3], section: v[4], score: v[5], max: v[6], percent: v[7], passed: v[8] === 'өтті', wrong: v[9]
+    time: v[0], login: v[1], fullname: v[2], group: v[3], section: v[4], score: v[5], max: v[6], percent: v[7], passed: v[8] === 'өтті', wrong: v[9],
+    exits: v[10], copies: v[11], minutes: v[12], stopped: v[13] === 'тоқтатылды'
   })) : [];
   return { users, results };
 }
@@ -238,4 +241,27 @@ function setUnlock(d) {
   sh.getRange(u.row, COL['Прогресс (JSON)'] + 1).setValue(JSON.stringify(p));
   sh.getRange(u.row, COL['Оқытушы ашқан бөлімдер'] + 1).setValue(Object.keys(p.unlocked).join(', '));
   return { ok: true, unlocked: p.unlocked };
+}
+
+/** Оқытушы: бүкіл топқа бөлімді бірден ашу немесе қайта жабу */
+function setUnlockGroup(d) {
+  checkKey(d);
+  const rows = allUsers();
+  let n = 0;
+  if (!rows.length) return { ok: true, changed: 0 };
+  const now = new Date().toISOString();
+  const json = [], open = [];
+  rows.forEach(v => {
+    let j = v[COL['Прогресс (JSON)']], o = v[COL['Оқытушы ашқан бөлімдер']];
+    if (String(v[COL['Тобы']]).trim() === String(d.group)) {
+      const p = parseProgress(j);
+      if (d.open) p.unlocked[d.section] = now; else delete p.unlocked[d.section];
+      j = JSON.stringify(p); o = Object.keys(p.unlocked).join(', '); n++;
+    }
+    json.push([j]); open.push([o]);
+  });
+  const sh = sheet(SH_USERS);
+  sh.getRange(2, COL['Прогресс (JSON)'] + 1, rows.length, 1).setValues(json);
+  sh.getRange(2, COL['Оқытушы ашқан бөлімдер'] + 1, rows.length, 1).setValues(open);
+  return { ok: true, changed: n };
 }

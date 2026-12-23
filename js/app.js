@@ -69,8 +69,16 @@
 
   // ---------- маршрутизатор ----------
   function route() {
-    const h = location.hash.replace(/^#\/?/, '');
-    const [page, arg, sub] = h.split('/');
+    let [page, arg, sub] = location.hash.replace(/^#\/?/, '').split('/');
+    // Прокторинг: тест жүріп жатқанда басқа бетке өту — беттен шығу болып саналады
+    const act = window.Proctor.active();
+    if (act) {
+      if (page === 'test' && arg === act.sec) return;
+      history.replaceState(null, '', '#/test/' + act.sec);
+      return window.Proctor.navAway();
+    }
+    const sv = API.user && window.Proctor.saved(API.user.login);
+    if (sv) { page = 'test'; arg = sv.sec; history.replaceState(null, '', '#/test/' + arg); }
     window.scrollTo(0, 0);
     side.classList.remove('open');
     $$('.topnav a').forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#/' + (page || '')));
@@ -351,8 +359,24 @@
   // ---------- тест ----------
   const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
   const PTS = { A: 1, B: 2, C: 3 };
+  const proctorRec = (sid, t) => (P().proctor[sid] || []).find(x => x.t === t);
+
+  // Сынақ терезесі: браузердің confirm() терезесі фокусты алып, «беттен шығу» болып саналмауы үшін
+  function ask(html, yes, no) {
+    $('#modalBox').innerHTML = `<div style="padding:22px 24px;max-width:480px">${html}<div class="row" style="justify-content:flex-end;margin-top:18px">
+      ${no ? `<button class="btn light" id="askNo">${no}</button>` : ''}<button class="btn" id="askYes">${yes}</button></div></div>`;
+    $('#modal').hidden = false; $('#askYes').focus();
+    return new Promise(res => {
+      const done = v => { $('#modal').hidden = true; res(v); };
+      $('#askYes').onclick = () => done(true);
+      if (no) $('#askNo').onclick = () => done(false);
+    });
+  }
+
   function renderTest(id) {
-    const s = C.sections.find(x => x.id === id); if (!s) return renderHome();
+    const s = C.sections.find(x => x.id === id); if (!s) { window.Proctor.clear(); return renderHome(); }
+    const saved = window.Proctor.saved(API.user.login);
+    if (saved && saved.sec === id) return runTest(s, saved);
     if (!isUnlocked(s)) return lockedMsg(s);
     const prevRes = P().tests[s.id];
     if (!canTest(s)) {
@@ -361,34 +385,75 @@
         <a class="btn" href="#/s/${s.id}">Бөлімге өту</a></div>`;
       return;
     }
-    const qs = s.test.map((q, i) => ({ ...q, i, order: shuffle([0, 1, 2, 3]) }));
+    const M = window.Proctor.MAX, last = (P().proctor[s.id] || []).slice(-1)[0];
+    main.innerHTML = `<div class="crumbs"><a href="#/">Курс</a> / <a href="#/s/${s.id}">${esc(s.code)}</a> / Тест</div>
+      <h1>${esc(s.code)} бойынша бөлім тесті</h1>
+      ${prevRes ? `<div class="meta"><span class="tag ${prevRes.passed ? 'ok' : 'bad'}">Ең жақсы: ${prevRes.best}% (${prevRes.attempts} әрекет)</span></div>` : ''}
+      ${last && last.end === 'stop' ? `<div class="err">Соңғы әрекетіңіз беттен ${last.x} рет шыққандықтан автоматты аяқталды.</div>` : ''}
+      <div class="card" style="max-width:760px"><h3 style="margin-top:0">🛡️ Тест прокторингпен өтеді</h3>
+        <ul style="padding-left:20px;line-height:1.7">
+          <li>Тест кезінде басқа қойындыға, терезеге немесе бағдарламаға өтпеңіз, бетті жаңартпаңыз.</li>
+          <li>Беттен ${M > 2 ? `${M - 1} ретке дейін шықсаңыз` : 'бірінші рет шыққанда'} ескерту беріледі. <b>${M}-рет шыққанда тест автоматты аяқталады</b>, тек сол сәтке дейінгі жауаптар есептеледі.</li>
+          <li>Сұрақ мәтінін көшіру мен басып шығару өшірілген, әрекет саны жазылады.</li>
+          <li>Беттен шығу саны мен тестке кеткен уақыт оқытушыға көрінеді. Камера мен микрофон қолданылмайды.</li>
+        </ul>
+        <p>15 сұрақ, өту шегі ${CFG.PASS_PERCENT}%. Телефоныңыздың хабарландыруларын өшіріп, басқа терезелерді жауып қойыңыз.</p>
+        <button class="btn" id="startTest">Түсіндім, тестті бастау</button> <a class="btn light" href="#/s/${s.id}">Кейін</a></div>`;
+    $('#startTest').onclick = () => runTest(s, null);
+  }
+
+  function runTest(s, saved) {
+    const PR = window.Proctor, prevRes = P().tests[s.id];
+    const T = saved || { login: API.user.login, sec: s.id, t: new Date().toISOString(), exits: 0, copies: 0, away: false,
+      orders: s.test.map(() => shuffle([0, 1, 2, 3])), ans: {} };
+    let finished = false;
+    // Жазба бірден серверге түседі: студент тестті тастап кетсе де, оқытушы көреді
+    const note = (end, now) => {
+      const p = P(), l = p.proctor[s.id] = p.proctor[s.id] || [];
+      let r = proctorRec(s.id, T.t); if (!r) { r = { t: T.t }; l.push(r); }
+      Object.assign(r, { x: T.exits, c: T.copies, end, e: new Date().toISOString() });
+      p.proctor[s.id] = l.slice(-10);
+      if (now) API.syncProgress(true);
+    };
+    const qs = s.test.map((q, i) => ({ ...q, i, order: T.orders[i] }));
     const max = qs.reduce((a, q) => a + PTS[q.level], 0);
     main.innerHTML = `<div class="crumbs"><a href="#/">Курс</a> / <a href="#/s/${s.id}">${esc(s.code)}</a> / Тест</div>
       <h1>${esc(s.code)} бойынша бөлім тесті</h1>
       <div class="meta"><span class="tag brand">15 сұрақ</span><span class="tag">${max} балл</span><span class="tag">Өту шегі: ${CFG.PASS_PERCENT}%</span>
       ${prevRes ? `<span class="tag ${prevRes.passed ? 'ok' : 'bad'}">Ең жақсы: ${prevRes.best}% (${prevRes.attempts} әрекет)</span>` : ''}</div>
       <p class="muted">Әр сұраққа бір дұрыс жауапты таңдаңыз. Деңгейі: <span class="lvl A">A</span> – 1 балл, <span class="lvl B">B</span> – 2 балл, <span class="lvl C">C</span> – 3 балл.</p>
+      <div class="proctor-bar" id="prBar"></div>
       <form id="testForm">${qs.map((q, n) => `<div class="card q" id="q${n}"><div class="qh"><span class="qn">${n + 1}</span><span>${esc(q.q)} <span class="lvl ${q.level}">${q.level}</span></span></div>
         ${q.order.map((o, k) => `<label class="opt"><input type="radio" name="q${n}" value="${o}"> <span><b>${'ABCD'[k]})</b> ${esc(q.options[o])}</span></label>`).join('')}</div>`).join('')}
       <div class="sticky-submit"><span id="cnt">0 / 15 жауап берілді</span><button class="btn" type="submit">Тестті аяқтау</button></div></form>`;
     const form = $('#testForm');
     form.onchange = e => {
       $$('.opt', e.target.closest('.q')).forEach(l => l.classList.toggle('sel', l.querySelector('input').checked));
+      T.ans[e.target.name] = +e.target.value; PR.save();
       $('#cnt').textContent = `${$$('input:checked', form).length} / 15 жауап берілді`;
     };
+    Object.keys(T.ans).forEach(k => { const i = form.querySelector(`input[name=${k}][value="${T.ans[k]}"]`); if (i) { i.checked = true; i.closest('.opt').classList.add('sel'); } });
+    $('#cnt').textContent = `${$$('input:checked', form).length} / 15 жауап берілді`;
+    const bar = () => { const b = $('#prBar'); if (b) { b.classList.toggle('warn', T.exits > 0); b.innerHTML = `🛡️ Прокторинг қосулы · Беттен шығу: <b>${T.exits} / ${PR.MAX}</b>`; } };
     form.onsubmit = async e => {
       e.preventDefault();
       const answered = $$('input:checked', form).length;
-      if (answered < 15 && !confirm(`${15 - answered} сұраққа жауап берілмеді. Тестті аяқтайсыз ба?`)) return;
+      if (answered < 15 && !await ask(`<h3 style="margin-top:0">${15 - answered} сұраққа жауап берілмеді</h3><p>Тестті аяқтайсыз ба?</p>`, 'Аяқтау', 'Жалғастыру')) return;
+      finish(false);
+    };
+    const finish = stopped => {
+      if (finished) return; finished = true;
+      note(stopped ? 'stop' : 'ok'); PR.stop(); $('#modal').hidden = true;
       let score = 0; const wrong = [];
       qs.forEach((q, n) => { const v = form.querySelector(`input[name=q${n}]:checked`); if (v && +v.value === q.answer) score += PTS[q.level]; else wrong.push(n); });
       const pct = Math.round(score / max * 100), passed = pct >= CFG.PASS_PERCENT;
       const p = P(), old = p.tests[s.id] || { best: 0, attempts: 0, passed: false };
       p.tests[s.id] = { best: Math.max(old.best, pct), last: pct, attempts: old.attempts + 1, passed: old.passed || passed, date: new Date().toISOString() };
       const grade = pct >= 90 ? '5 (өте жақсы)' : pct >= 70 ? '4 (жақсы)' : pct >= 50 ? '3 (қанағаттанарлық)' : '2 (қанағаттанарлықсыз)';
-      const saving = API.saveResult({ section: s.code, score, max, percent: pct, passed, wrong: wrong.map(n => qs[n].i + 1).join(',') }).catch(err => console.warn(err));
+      const saving = API.saveResult({ section: s.code, score, max, percent: pct, passed, wrong: wrong.map(n => qs[n].i + 1).join(','),
+        exits: T.exits, copies: T.copies, stopped, minutes: Math.max(1, Math.round((Date.now() - new Date(T.t)) / 60000)) }).catch(err => console.warn(err));
       const nextSec = C.sections[s.num];
-      main.innerHTML = `<div class="card result-card"><div class="big" style="color:${passed ? 'var(--ok)' : 'var(--bad)'}">${pct}%</div>
+      main.innerHTML = `${stopped ? `<div class="err" style="font-size:16px"><b>Тест автоматты аяқталды:</b> беттен ${T.exits} рет шықтыңыз. Тек осы сәтке дейінгі жауаптар есептелді.</div>` : ''}<div class="card result-card"><div class="big" style="color:${passed ? 'var(--ok)' : 'var(--bad)'}">${pct}%</div>
         <p style="font-size:18px">${score} / ${max} балл · Баға: <b>${grade}</b></p>
         ${passed ? `<h2>🎉 Тест сәтті тапсырылды!</h2><p>${nextSec ? `<b>${esc(nextSec.code)}</b> бөлімі ашылды.` : 'Сіз курстың барлық бөлімін аяқтадыңыз!'}</p>`
           : `<h2>Әзірге жеткіліксіз</h2><p>Келесі бөлім ашылуы үшін кемінде ${CFG.PASS_PERCENT}% қажет. Тақырыптарды қайталап, қайта тапсырыңыз.</p>`}
@@ -407,6 +472,15 @@
       saving.then(() => { const el = $('#saveSt'); if (el) el.textContent = API.mode === 'remote' ? '✓ Нәтиже Google Таблицаға сақталды' : '✓ Нәтиже сақталды'; });
       window.scrollTo(0, 0);
     };
+
+    PR.start(T, {
+      onLeave: n => { bar(); if (n >= PR.MAX) finish(true); else note('', true); },
+      onBack: n => ask(`<h3 style="margin-top:0;color:var(--bad)">⚠️ Сіз тест бетінен шықтыңыз</h3>
+        <p>Беттен шығу: <b>${n} / ${PR.MAX}</b>. ${PR.MAX - n === 1 ? 'Тағы бір рет шықсаңыз' : `Тағы ${PR.MAX - n} рет шықсаңыз`}, тест автоматты аяқталады.</p>`, 'Түсіндім, жалғастыру'),
+      onCopy: () => toast('Тест кезінде көшіруге болмайды')
+    });
+    bar();
+    if (saved) PR.resume(); else { note('', true); window.scrollTo(0, 0); }
   }
 
   // ---------- тренажерлар, глоссарий, ресурстар, профиль ----------
@@ -477,7 +551,7 @@
   API.loadSession();
   route();
   // Оқытушы өзгерткен деректерді (аты-жөні, тобы, ашылған бөлімдер) серверден алу
-  const pull = () => API.user && API.refresh().then(changed => { if (changed) route(); });
+  const pull = () => API.user && !window.Proctor.active() && API.refresh().then(changed => { if (changed && !window.Proctor.active()) route(); });
   pull();
   setInterval(pull, 60000);
   window.addEventListener('focus', pull);

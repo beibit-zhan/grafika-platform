@@ -13,7 +13,7 @@
 
   // read — оқылған теория, slides — көрілген презентация, video — бейне (%),
   // trainers — орындалған тренажерлар, tests — тест нәтижелері, unlocked — оқытушы ашқан бөлімдер
-  const emptyProgress = () => ({ read: {}, slides: {}, video: {}, trainers: {}, tests: {}, unlocked: {} });
+  const emptyProgress = () => ({ read: {}, slides: {}, video: {}, trainers: {}, tests: {}, unlocked: {}, proctor: {} });
   const parseP = p => {
     if (typeof p === 'string') { try { p = JSON.parse(p); } catch (e) { p = null; } }
     return Object.assign(emptyProgress(), p || {});
@@ -34,6 +34,12 @@
       r.tests[s] = !x ? y : { best: Math.max(x.best, y.best), last: x.last, attempts: Math.max(x.attempts, y.attempts), passed: !!(x.passed || y.passed), date: x.date };
     });
     r.unlocked = b.unlocked || {}; // сервердікі шешуші
+    // прокторинг жазбалары: басталу уақыты (t) бойынша біріктіру, аяқталғаны басым
+    [b.proctor, a.proctor].forEach(src => Object.keys(src).forEach(s => src[s].forEach(x => {
+      const l = r.proctor[s] = r.proctor[s] || [], i = l.findIndex(y => y.t === x.t);
+      if (i < 0) l.push(x); else if (x.end || !l[i].end) l[i] = x;
+    })));
+    Object.keys(r.proctor).forEach(s => { r.proctor[s] = r.proctor[s].sort((x, y) => x.t < y.t ? -1 : 1).slice(-10); });
     return r;
   }
 
@@ -92,18 +98,22 @@
       const p = parseP(x.progress);
       if (d.open) p.unlocked[d.section] = new Date().toISOString(); else delete p.unlocked[d.section];
       x.progress = p; this._save(u); return { ok: true, unlocked: p.unlocked };
+    },
+    async setUnlockGroup(d) {
+      this._key(d); let n = 0;
+      for (const x of Object.values(this._users())) if (String(x.group) === String(d.group)) { await this.setUnlock(Object.assign({}, d, { target: x.login })); n++; }
+      return { ok: true, changed: n };
     }
   };
   function strip(x) { const c = Object.assign({}, x); delete c.hash; return c; }
 
   // ---------- Google Apps Script режимі ----------
   const remote = {};
-  ['register', 'login', 'me', 'saveProgress', 'saveResult', 'stats', 'deleteUser', 'updateUser', 'renameGroup', 'setUnlock'].forEach(action => {
+  ['register', 'login', 'me', 'saveProgress', 'saveResult', 'stats', 'deleteUser', 'updateUser', 'renameGroup', 'setUnlock', 'setUnlockGroup'].forEach(action => {
     remote[action] = async (d) => {
-      const res = await fetch(CFG.API_URL, {
-        method: 'POST',
-        body: JSON.stringify(Object.assign({ action }, d)) // text/plain → preflight жоқ
-      });
+      const body = JSON.stringify(Object.assign({ action }, d)); // text/plain → preflight жоқ
+      // keepalive: бет жабылып бара жатса да тест нәтижесі жіберіледі (шегі 64 КБ)
+      const res = await fetch(CFG.API_URL, { method: 'POST', body, keepalive: action === 'saveResult' && new Blob([body]).size < 60000 });
       if (!res.ok) throw new Error('Сервер қатесі: ' + res.status);
       const j = await res.json();
       if (j.error) throw new Error(j.error === 'Белгісіз әрекет' ? 'Серверде Code.gs ескі нұсқасы тұр — Apps Script-ті жаңартыңыз (README).' : j.error);
@@ -199,7 +209,19 @@
     deleteUser(key, target) { return backend.deleteUser({ key, target }); },
     updateUser(key, target, data) { return backend.updateUser(Object.assign({ key, target }, data)); },
     renameGroup(key, from, to) { return backend.renameGroup({ key, from, to }); },
-    setUnlock(key, target, section, open) { return backend.setUnlock({ key, target, section, open }); }
+    setUnlock(key, target, section, open) { return backend.setUnlock({ key, target, section, open }); },
+    // Бүкіл топқа ашу/жабу. Серверде ескі Code.gs тұрса, студенттерге бір-бірлеп ашады
+    async setUnlockGroup(key, group, section, open, targets, onStep) {
+      try { return await backend.setUnlockGroup({ key, group, section, open }); }
+      catch (e) {
+        if (!/ескі нұсқасы/.test(e.message)) throw e;
+        for (let i = 0; i < targets.length; i++) {
+          if (onStep) onStep(i + 1, targets.length);
+          await backend.setUnlock({ key, target: targets[i], section, open });
+        }
+        return { ok: true, changed: targets.length };
+      }
+    }
   };
   window.API = API;
 })();

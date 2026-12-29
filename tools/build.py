@@ -244,16 +244,18 @@ for kd, o in items[ex_start + 1:]:
         break
 
 # --- видео ---
+OWN = '_менің_дауысым'
 for s in sections:
     folder = os.path.join(SRC, VIDEO_DIRS[s['num']])
     mains = [f for f in os.listdir(folder) if f.lower().endswith('.mp4')]
+    mains.sort(key=lambda f: OWN not in f)  # автордың өз дауысымен жасалған нұсқа басым
     if mains:
         dst = os.path.join(VID_DIR, f"{s['id']}.mp4")
         srcf = os.path.join(folder, mains[0])
         if not os.path.exists(dst) or os.path.getsize(dst) != os.path.getsize(srcf):
             shutil.copy2(srcf, dst)
-        s['video'] = f"videos/{s['id']}.mp4"
-        s['videoTitle'] = os.path.splitext(mains[0])[0].replace('_', ' ')
+        s['video'] = f"videos/{s['id']}.mp4" + ('?v=2' if OWN in mains[0] else '')  # ?v= браузердің ескі бейнені көрсетпеуі үшін
+        s['videoTitle'] = os.path.splitext(mains[0])[0].replace(OWN, '').replace('_', ' ')
 
 course = {'title': 'Графика және жобалау', 'sections': sections, 'glossary': glossary,
           'problems': problems, 'exam': exam, 'resources': resources}

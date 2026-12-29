@@ -124,12 +124,18 @@
   const backend = CFG.API_URL ? remote : local;
 
   // ---------- Сессия ----------
+  // Оқытушы көрінісі: index.html?view=teacher (кабинетке кіргеннен кейін ғана). Бәрі ашық, ештеңе сақталмайды
+  let teacher = false;
+  try { teacher = new URLSearchParams(location.search).get('view') === 'teacher' && sessionStorage.getItem('gr_teacher_ok') === '1'; } catch (e) { }
+
   const API = {
+    teacher,
     mode: CFG.API_URL ? 'remote' : 'local',
     user: null,
     _hash: null,
     normLogin, hashPass, parseProgress: parseP, emptyProgress,
     loadSession() {
+      if (teacher) return this.user = { login: '', surname: 'Оқытушы', name: 'көрінісі', group: '', progress: emptyProgress() };
       try {
         const s = JSON.parse(localStorage.getItem(LS_SESSION) || 'null');
         if (s && s.user && s.hash) { this.user = s.user; this._hash = s.hash; }
@@ -137,7 +143,7 @@
       if (this.user) this.user.progress = parseP(this.user.progress);
       return this.user;
     },
-    _persist() { localStorage.setItem(LS_SESSION, JSON.stringify({ user: this.user, hash: this._hash })); },
+    _persist() { if (teacher) return; localStorage.setItem(LS_SESSION, JSON.stringify({ user: this.user, hash: this._hash })); },
     async register({ surname, name, group, login, password }) {
       login = normLogin(login);
       const hash = hashPass(login, password);
@@ -157,7 +163,7 @@
     },
     // Сервердегі соңғы күйді алу: оқытушы өзгерткен аты-жөні, тобы, ашқан бөлімдері
     async refresh() {
-      if (!this.user) return false;
+      if (!this.user || teacher) return false;
       try {
         const r = await backend.me({ login: this.user.login, hash: this._hash });
         const merged = mergeProgress(this.user.progress, r.user.progress);
@@ -176,7 +182,7 @@
     get progress() { return this.user ? this.user.progress : emptyProgress(); },
     _syncTimer: null,
     syncProgress(immediate) {
-      if (!this.user) return Promise.resolve();
+      if (!this.user || teacher) return Promise.resolve();
       this._persist();
       clearTimeout(this._syncTimer);
       const run = () => backend.saveProgress({ login: this.user.login, hash: this._hash, progress: this.user.progress, summary: this.summary() })
@@ -187,6 +193,7 @@
       return Promise.resolve();
     },
     async saveResult(result) {
+      if (teacher) return { ok: true };
       this._persist();
       return backend.saveResult({ login: this.user.login, hash: this._hash, progress: this.user.progress, summary: this.summary(),
         result: Object.assign({ fullname: this.user.surname + ' ' + this.user.name, group: this.user.group }, result) });

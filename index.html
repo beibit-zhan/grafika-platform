@@ -6,7 +6,7 @@
 <title>Графика және жобалау — оқыту платформасы</title>
 <meta name="description" content="«Графика және жобалау» пәні бойынша интерактивті оқыту платформасы: дәрістер, бейнесабақтар, презентациялар, тренажерлар және тесттер.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="css/style.css?v=3">
+<link rel="stylesheet" href="css/style.css?v=4">
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
@@ -17,25 +17,28 @@
 <body>
 <div id="app">
   <header class="topbar">
-    <button class="icon-btn menu-btn" id="menuBtn" aria-label="Мәзір">☰</button>
     <a class="brand" href="#/">
       <span class="brand-logo">
         <svg viewBox="0 0 32 32" width="30" height="30"><rect x="2" y="2" width="28" height="28" rx="7" fill="#4f46e5"/><path d="M9 22 L16 8 L23 22 Z" fill="none" stroke="#fff" stroke-width="2.4" stroke-linejoin="round"/><circle cx="16" cy="18" r="2.6" fill="#fbbf24"/></svg>
       </span>
       <span class="brand-text"><b>Графика және жобалау</b><small>Оқыту платформасы</small></span>
     </a>
-    <nav class="topnav">
-      <a href="#/">Курс</a>
-      <a href="#/trainers">Тренажерлар</a>
-      <a href="#/glossary">Глоссарий</a>
-      <a href="#/resources">Ресурстар</a>
+    <nav class="topnav" id="topnav" aria-label="Негізгі мәзір">
+      <a href="#/" data-r="home">Басты бет</a>
+      <a href="#/course" data-r="course">Курс</a>
+      <a href="#/trainers" data-r="trainers">Тренажерлар</a>
+      <a href="#/glossary" data-r="glossary">Глоссарий</a>
+      <a href="#/resources" data-r="resources">Ресурстар</a>
+      <a href="#/profile" data-r="profile">Менің нәтижем</a>
+      <a href="teacher.html">Оқытушы</a>
     </nav>
     <div class="userbox" id="userbox"></div>
+    <button class="icon-btn menu-btn" id="menuBtn" aria-label="Мәзір" aria-expanded="false" aria-controls="topnav">☰</button>
   </header>
 
   <div class="layout">
-    <aside class="sidebar" id="sidebar"></aside>
     <main class="main" id="main"><div class="loading">Жүктелуде…</div></main>
+    <aside class="sidebar" id="sidebar" aria-label="Бөлім мазмұны" hidden></aside>
   </div>
 
   <footer class="footer">
@@ -54,14 +57,14 @@
   <div class="modal-box" id="modalBox"></div>
 </div>
 
-<script src="js/config.js?v=3"></script>
-<script src="data/content.js?v=3"></script>
-<script src="js/sha256.js?v=3"></script>
-<script src="js/api.js?v=3"></script>
-<script src="js/slides.js?v=3"></script>
-<script src="js/trainers.js?v=3"></script>
-<script src="js/rules.js?v=3"></script>
-<script src="js/proctor.js?v=3"></script>
-<script src="js/app.js?v=3"></script>
+<script src="js/config.js?v=4"></script>
+<script src="data/content.js?v=4"></script>
+<script src="js/sha256.js?v=4"></script>
+<script src="js/api.js?v=4"></script>
+<script src="js/slides.js?v=4"></script>
+<script src="js/trainers.js?v=4"></script>
+<script src="js/rules.js?v=4"></script>
+<script src="js/proctor.js?v=4"></script>
+<script src="js/app.js?v=4"></script>
 </body>
 </html>

@@ -7,7 +7,7 @@
   const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
   const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const main = $('#tmain');
-  const KEY = 'gr_teacher_key';
+  const KEY = 'gr_teacher_key', OK = 'gr_teacher_ok'; // OK: кілтті сервер растады
   const key = () => sessionStorage.getItem(KEY);
   const totalTopics = C.sections.reduce((a, s) => a + s.topics.length, 0);
   const totalTrainers = (window.TRAINERS || []).length;
@@ -45,7 +45,30 @@
       progress: Math.round(items / itemsTot * 100), fullname: (u.surname || '') + ' ' + (u.name || '') });
   }
 
+  // ---------- «Курс» бөлімі: барлық бөлім, тақырып және материал ашық ----------
+  const onCourse = () => location.hash === '#course';
+  function nav(on) {
+    const t = $('#topnav'); t.hidden = $('#menuBtn').hidden = !on; t.classList.remove('open'); $('#menuBtn').setAttribute('aria-expanded', 'false');
+    $$('a', t).slice(0, 2).forEach(a => { const x = (a.getAttribute('href') === '#course') === onCourse(); a.classList.toggle('active', x); if (x) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  }
+  $('#menuBtn').onclick = () => $('#menuBtn').setAttribute('aria-expanded', $('#topnav').classList.toggle('open'));
+  function logout() { [KEY, OK].forEach(k => sessionStorage.removeItem(k)); data = null; login(); }
+  function course() {
+    nav(true);
+    $('#tbox').innerHTML = '<button class="btn light sm" id="lo">Шығу</button>'; $('#lo').onclick = logout;
+    const go = (h, txt, cls) => `<a class="${cls || 'cstep'}" href="index.html?view=teacher#/${h}">${txt}</a>`;
+    main.innerHTML = `<h1>Курс</h1>
+      <p class="muted">${C.sections.length} бөлім, ${totalTopics} тақырып, ${totalTrainers} тренажер. Сізге бәрі ашық. Мұнда қарағаныңыз студенттердің статистикасына әсер етпейді.</p>
+      ${C.sections.map(s => `<section class="card cmod"><div class="chead"><h2>${esc(s.code)}. ${esc(s.title)}</h2></div>
+        <div class="crow"><span class="code">▶</span>${go('s/' + s.id, 'Бөлім беті және бейнесабақ', 'ctitle')}<span class="csteps">${go('test/' + s.id, '📝 Тест және жауаптары')}</span></div>
+        ${s.topics.map(t => { const n = window.Trainers.forTopic(t.id).length; return `<div class="crow"><span class="code">${t.id}</span>${go('t/' + t.id, esc(t.title), 'ctitle')}
+          <span class="csteps">${go(`t/${t.id}/theory`, '📖 Теория')}${go(`t/${t.id}/slides`, '🖥️ Презентация')}${n ? go(`t/${t.id}/trainer`, `🎮 Тренажер (${n})`) : ''}${go(`t/${t.id}/practice`, '🛠️ Практикум')}${go(`t/${t.id}/check`, '❓ Сұрақтар')}</span></div>`; }).join('')}</section>`).join('')}`;
+  }
+  const show = () => { if (!key()) return login(); if (onCourse() && sessionStorage.getItem(OK)) { course(); return window.scrollTo(0, 0); } if (data) render(); else load(); };
+  window.addEventListener('hashchange', show);
+
   function login(err) {
+    nav(false);
     $('#tbox').innerHTML = '';
     main.innerHTML = `<div class="auth-wrap card"><h2 style="margin-top:0">Оқытушы ретінде кіру</h2>${err ? `<div class="err">${esc(err)}</div>` : ''}
       ${API.mode === 'local' ? '<div class="info">Демо режим: тек осы браузерде тіркелген студенттер көрінеді. Барлық студенттерді көру үшін Google Таблицаны қосыңыз (README.md).</div>' : ''}
@@ -56,15 +79,18 @@
 
   async function load(keepModal) {
     if (!key()) return login();
+    nav(!!sessionStorage.getItem(OK));
     if (!data) main.innerHTML = '<div class="loading">Деректер жүктелуде…</div>';
     try {
       const r = await API.stats(key());
       data = { users: r.users.map(enrich), results: (r.results || []).map(x => Object.assign({}, x, { login: str(x.login), group: str(x.group) })) };
       data.results = data.results.map(proctorInfo).concat(unfinished());
       data.results.sort((a, b) => new Date(a.time) - new Date(b.time));
+      sessionStorage.setItem(OK, '1');
+      if (onCourse()) return course();
       render();
       if (keepModal) detail(data.users.find(u => u.login === keepModal));
-    } catch (e) { sessionStorage.removeItem(KEY); data = null; login(e.message); }
+    } catch (e) { sessionStorage.removeItem(KEY); sessionStorage.removeItem(OK); data = null; login(e.message); }
   }
 
   // Прокторинг деректері: сервер бағандарынан, ол болмаса студент прогресіндегі жазбадан
@@ -97,9 +123,10 @@
   }
 
   function render() {
+    nav(true);
     $('#tbox').innerHTML = `${CFG.SHEET_URL ? `<a class="btn ghost sm" href="${esc(CFG.SHEET_URL)}" target="_blank" rel="noopener">📗 Google Таблица</a>` : ''}
       <button class="btn light sm" id="rf">⟳ Жаңарту</button><button class="btn light sm" id="lo">Шығу</button>`;
-    $('#rf').onclick = () => load(); $('#lo').onclick = () => { sessionStorage.removeItem(KEY); data = null; login(); };
+    $('#rf').onclick = () => load(); $('#lo').onclick = logout;
     const groups = [...new Set(data.users.map(u => u.group))].filter(Boolean).sort();
     const U = data.users.filter(u => (!groupF || u.group === groupF) && (!q || (u.fullname + ' ' + u.login).toLowerCase().includes(q)));
     const n = U.length, si = C.sections.findIndex(x => x.id === secF), sec = C.sections[si];
@@ -294,5 +321,5 @@
     a.download = `statistika_${groupF || 'barlygy'}${sec ? '_' + sec.id : ''}_${new Date().toISOString().slice(0, 10)}.csv`; a.click();
   }
 
-  load();
+  show();
 })();

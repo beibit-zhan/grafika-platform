@@ -86,7 +86,12 @@
     $('#topnav').classList.remove('open'); $('#menuBtn').setAttribute('aria-expanded', 'false');
     const r = ['s', 't', 'test', 'course'].includes(page) ? 'course' : page || 'home';
     $$('#topnav a').forEach(a => { const on = a.dataset.r === r; a.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
-    if (!API.user) { renderUserbox(); renderSidebar(); return renderAuth(page === 'register' ? 'reg' : 'login'); }
+    if (!API.user) {
+      renderUserbox(); renderSidebar();
+      if (!page) return renderGuestHome();
+      if (page === 'course') return renderCourse();
+      return renderAuth(page === 'register' ? 'reg' : 'login');
+    }
     if (T && !['s', 't', 'test', 'trainers', 'glossary', 'resources'].includes(page)) return location.replace('teacher.html#course');
     renderUserbox(); renderSidebar(page, arg);
     if (page === 's') return renderSection(arg);
@@ -147,11 +152,9 @@
   // ---------- тіркелу / кіру ----------
   function renderAuth(mode) {
     mode = mode || 'login';
-    main.innerHTML = `<div class="hero"><h1>«Графика және жобалау»</h1>
-      <p>Интерактивті оқыту платформасы: дәрістер, анимациялық бейнесабақтар, презентациялар, 3D тренажерлар және бөлім тесттері. Әр бөлім тест тапсырғаннан кейін ашылады.</p>
-      <div class="stats-row"><div><b>${C.sections.length}</b>бөлім</div><div><b>${allTopics.length}</b>тақырып</div><div><b>${window.TRAINERS.length}</b>тренажер</div><div><b>${C.sections.length * 15}</b>тест сұрағы</div></div>
-      ${decoSvg()}</div>
-      <div class="auth-wrap card">
+    const entry = ['', 'login', 'register'].includes(currentRoute()[0]);
+    main.innerHTML = `<div class="auth-wrap card">
+        ${entry ? '' : '<div class="info">Сабақты көру үшін жүйеге кіріңіз немесе тіркеліңіз.</div>'}
         <div class="switch-tabs"><button data-m="login" class="${mode === 'login' ? 'on' : ''}">Кіру</button><button data-m="reg" class="${mode === 'reg' ? 'on' : ''}">Тіркелу</button></div>
         <div id="authErr"></div>
         ${API.mode === 'local' ? `<div class="info">Демо режим: деректер тек осы браузерде сақталады. Google Таблицаны қосу үшін <code>js/config.js</code> файлын баптаңыз.</div>` : ''}
@@ -172,7 +175,8 @@
       try {
         if (!/^[a-zA-Z0-9_.-]{3,30}$/.test(f.login.trim())) throw new Error('Логин 3–30 латын әрпі, сан немесе _ . - таңбаларынан тұруы керек.');
         if (mode === 'reg') await API.register(f); else await API.login(f);
-        location.hash = '#/'; route();
+        if (entry) location.hash = '#/';
+        route();
       } catch (err) {
         $('#authErr').innerHTML = `<div class="err">${esc(err.message)}</div>`;
         btn.disabled = false; btn.textContent = mode === 'reg' ? 'Тіркелу' : 'Кіру';
@@ -193,16 +197,35 @@
       ${next ? `<a class="btn" href="${nextTopic ? '#/t/' + nextTopic.id : '#/test/' + next.id}">${nextTopic ? '▶ Жалғастыру: ' + nextTopic.id + '. ' + esc(nextTopic.title.slice(0, 50)) + (nextTopic.title.length > 50 ? '…' : '') : '📝 ' + next.code + ' тестін тапсыру'}</a>` : ''}
       <div class="stats-row"><div><b>${overall()}%</b>прогресс</div><div><b>${Object.keys(P().read).length}/${allTopics.length}</b>оқылған тақырып</div><div><b>${lv}/5</b>өткен бөлім</div><div><b>${Object.values(P().trainers).reduce((a, b) => a + b, 0)}</b>тренажер орындалды</div></div>
       ${decoSvg()}</div>
-      <h2>Курс бағдарламасы</h2>
-      <div class="grid g2">${C.sections.map(s => {
-        const un = isUnlocked(s), t = P().tests[s.id], st = status(s);
-        return `<a class="card sec-card ${un ? '' : 'locked'}" href="#/s/${s.id}" style="color:inherit;text-decoration:none">
-          <span class="code">${esc(s.code)}</span><h3>${esc(s.title)}</h3>
-          <div class="muted" style="font-size:14px">${s.topics.length} тақырып · бейнесабақ · ${window.Trainers.forSection(s.id).length} тренажер · тест</div>
-          <div class="bar ${t && t.passed ? 'ok' : ''}"><i style="width:${Math.round(st.items / st.itemsTotal * 100)}%"></i></div>
-          <div class="foot"><span style="font-size:14px">${st.items}/${st.itemsTotal} әрекет орындалды</span>
-          ${t ? `<span class="tag ${t.passed ? 'ok' : 'bad'}">Тест: ${t.best}%</span>` : un ? '<span class="tag brand">Ашық</span>' : '<span class="tag">Жабық</span>'}</div></a>`;
-      }).join('')}</div>`;
+      <h2>Курс бағдарламасы</h2>${courseCards()}`;
+  }
+
+  // Кірмеген адамға да барлық бөлім мен тақырып көрінеді
+  function renderGuestHome() {
+    main.innerHTML = `<div class="hero"><h1>«Графика және жобалау»</h1>
+      <p>Анимациялық бейнесабақтар, дәрістер, презентациялар, 3D тренажерлар және бөлім тесттері. Әр бөлім алдыңғы бөлімнің тестін тапсырғаннан кейін ашылады.</p>
+      <div class="row"><a class="btn" href="#/register">Тіркеліп, оқуды бастау</a><a class="btn outline" href="#/login">Аккаунтым бар</a></div>
+      <div class="stats-row"><div><b>${C.sections.length}</b>бөлім</div><div><b>${allTopics.length}</b>тақырып</div><div><b>${window.TRAINERS.length}</b>тренажер</div><div><b>${C.sections.length * 15}</b>тест сұрағы</div></div>
+      ${decoSvg()}</div>
+      <h2>Курс бағдарламасы</h2>${courseCards()}`;
+  }
+
+  const ICONS = { on1: '🎨', on2: '✏️', on3: '🧊', on4: '📐', on5: '🏠' };
+  function courseCards() {
+    const p = P();
+    return `<div class="course">${C.sections.map(s => {
+      const un = isUnlocked(s), t = p.tests[s.id], st = status(s);
+      const badge = t && t.passed ? `<span class="tag ok">✓ Тест: ${t.best}%</span>` : un ? `<span class="tag brand">Ашық${API.user ? ' · ' + Math.round(st.items / st.itemsTotal * 100) + '%' : ''}</span>` : '<span class="tag">🔒 Жабық</span>';
+      return `<section class="card csec ${un ? '' : 'locked'}"><a class="csec-h" href="#/s/${s.id}"><span class="ic">${ICONS[s.id]}</span>
+          <span class="tt"><small>Бөлім ${s.num} · ${esc(s.code)}</small><b>${esc(s.title)}</b></span>${badge}</a>
+        <div class="tcards">${s.topics.map(x => {
+          const trs = window.Trainers.forTopic(x.id);
+          const steps = [['Теория', p.read[x.id]], ['Презентация', p.slides[x.id]]].concat(trs.length ? [['Тренажер', trs.every(r => p.trainers[r.id])]] : []);
+          return `<a class="tcard" href="${un ? '#/t/' + x.id : '#/s/' + s.id}"><img src="assets/topics/${x.id}.jpg" alt="" width="560" height="280" loading="lazy">
+            <span class="tn">${x.id}</span><span class="tname">${esc(x.title)}</span>
+            ${API.user ? `<span class="tsteps">${steps.map(([n, ok]) => `<i class="${ok ? 'on' : ''}" title="${n}${ok ? ' ✓' : ''}"></i>`).join('')}</span>` : ''}</a>`;
+        }).join('')}</div></section>`;
+    }).join('')}</div>`;
   }
 
   // ---------- курс: барлық бөлім мен тақырып ----------

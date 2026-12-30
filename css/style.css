@@ -118,6 +118,32 @@ h3{font-size:18px;margin:22px 0 8px}
 .stats-row div{font-size:13px;opacity:.85}
 .stats-row b{display:block;font-size:24px;opacity:1}
 
+.hero .btn.outline{background:transparent;color:#fff;border:1px solid rgba(255,255,255,.6)}
+.hero .btn.outline:hover{background:rgba(255,255,255,.14)}
+
+/* басты беттегі бөлімдер мен тақырып карточкалары */
+.course{display:grid;gap:18px}
+.csec-h{display:flex;align-items:center;gap:14px;color:var(--ink)}
+.csec-h:hover{text-decoration:none}
+.csec-h:hover b{color:var(--brand)}
+.csec-h .ic{flex:none;width:48px;height:48px;border-radius:13px;background:var(--brand-soft);display:grid;place-items:center;font-size:24px}
+.csec-h .tt{flex:1;min-width:0}
+.csec-h small{display:block;color:var(--muted);font-size:13.5px}
+.csec-h b{font-size:18px;line-height:1.3}
+.csec-h .tag{flex:none}
+.tcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:18px;margin-top:18px}
+.tcard{display:flex;flex-direction:column;color:var(--ink);font-size:14.5px;line-height:1.4}
+.tcard:hover{text-decoration:none}
+.tcard img{display:block;width:100%;height:auto;aspect-ratio:2/1;object-fit:cover;border-radius:10px;border:1px solid var(--line);transition:border-color .15s}
+.tcard:hover img{border-color:var(--brand)}
+.tcard .tn{margin-top:8px;color:var(--brand);font-weight:700;font-size:13.5px}
+.tcard .tname{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
+.tsteps{display:flex;gap:5px;margin-top:auto;padding-top:10px}
+.tsteps i{width:26px;height:5px;border-radius:9px;background:#d9dcec}
+.tsteps i.on{background:var(--ok)}
+.csec.locked .tcard img{filter:grayscale(1);opacity:.55}
+.csec.locked .tcard,.csec.locked .csec-h .tt{color:var(--muted)}
+
 /* section cards */
 .sec-card{display:flex;flex-direction:column;gap:10px;position:relative}
 .sec-card .code{font-size:13px;font-weight:700;color:var(--brand);letter-spacing:.3px}
@@ -278,6 +304,10 @@ canvas.tr-canvas{width:100%;background:#fff;border:1px solid var(--line);border-
   .topbar{gap:10px;padding:0 14px}
   .layout,body>.main{padding:20px 14px 50px}
   .crow{flex-wrap:wrap}
+  .csec{padding:16px}
+  .csec-h{flex-wrap:wrap}
+  .csec-h .tt{flex-basis:calc(100% - 70px)}
+  .tcards{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
   .csteps{width:100%;justify-content:flex-start}
   .userbox{gap:6px}
 }
